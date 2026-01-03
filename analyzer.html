@@ -196,73 +196,63 @@
       const data = [];
 
       for (let i = 1; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line) continue; // 跳过空行
-        
-        // 处理可能被引号包围的字段
-        const values = [];
-        let currentValue = '';
-        let inQuotes = false;
-        
-        for (let j = 0; j < line.length; j++) {
-          const char = line[j];
-          if (char === '"') {
-            inQuotes = !inQuotes;
-          } else if (char === ',' && !inQuotes) {
-            values.push(currentValue.trim().replace(/^"|"$/g, ''));
-            currentValue = '';
-          } else {
-            currentValue += char;
-          }
-        }
-        values.push(currentValue.trim().replace(/^"|"$/g, ''));
-        
+        if (!lines[i].trim()) continue; // 跳过空行
+        const values = lines[i].split(',').map(v => v.trim());
         const row = {};
         headers.forEach((header, idx) => {
-          const value = values[idx] || '';
-          // 转换为数字或布尔值
-          if (value === 'TRUE') {
-            row[header] = true;
-          } else if (value === 'FALSE') {
-            row[header] = false;
-          } else {
-            row[header] = isNaN(value) || value === '' ? value : parseFloat(value);
-          }
+          const value = values[idx];
+          // 尝试转换为数字，否则保留字符串
+          row[header] = isNaN(value) || value === '' ? value : parseFloat(value);
         });
         
-        // 只添加包含关键字段的行
+        // 检查必要的列
         if (row.task && row.is_correct !== undefined && row.rt !== undefined) {
           data.push(row);
         }
       }
 
       console.log('First few rows:', data.slice(0, 3));
-      console.log('Total valid rows:', data.length);
+      console.log('Total rows:', data.length);
+      
+      // 如果数据为空，尝试诊断为什么
+      if (data.length === 0) {
+        console.log('All rows (raw):', lines.slice(0, 5));
+        console.log('Sample row values:', lines[1] ? lines[1].split(',').map(v => v.trim()) : 'N/A');
+      }
+      
       return data;
     }
 
     function calculateStats(data) {
       // 过滤正式实验数据
       const formalData = data.filter(row => {
-        const taskMatch = row.task === 'response';
-        const correctMatch = row.is_correct === true;
-        const rtMatch = row.rt && row.rt > 150 && row.rt < 1500;
+        // 处理大写的 TRUE/FALSE 字符串
+        const isCorrect = row.is_correct === true || 
+                         row.is_correct === 'true' || 
+                         row.is_correct === 'TRUE' || 
+                         row.is_correct === 1;
         
-        return taskMatch && correctMatch && rtMatch;
+        const taskMatch = row.task === 'response';
+        const rtMatch = row.rt && parseFloat(row.rt) > 150 && parseFloat(row.rt) < 1500;
+        
+        return taskMatch && isCorrect && rtMatch;
       });
 
-      console.log('Filtered response data count:', formalData.length);
+      console.log('Filtered data count:', formalData.length);
       if (formalData.length > 0) {
         console.log('Sample filtered row:', formalData[0]);
       }
 
       if (formalData.length === 0) {
-        // 调试信息
-        const responseCount = data.filter(r => r.task === 'response').length;
-        const correctCount = data.filter(r => r.is_correct === true).length;
-        const rtValidCount = data.filter(r => r.rt && r.rt > 150 && r.rt < 1500).length;
+        // 调试信息：显示所有不同的 task 值
+        const tasks = [...new Set(data.map(r => String(r.task).trim()))];
+        const correctValues = [...new Set(data.map(r => r.is_correct))];
+        const rtSamples = data.filter(r => r.rt).slice(0, 5).map(r => r.rt);
+        console.log('Available task values:', tasks);
+        console.log('Available is_correct values:', correctValues);
+        console.log('Sample RT values:', rtSamples);
         
-        throw new Error(`没有找到有效的实验数据。\n\n调试信息：\n- 总行数: ${data.length}\n- task='response' 的行数: ${responseCount}\n- is_correct=true 的行数: ${correctCount}\n- RT 在有效范围的行数: ${rtValidCount}\n\n请检查数据格式。`);
+        throw new Error(`没有找到有效的实验数据。\n\n数据统计：\n- 总行数: ${data.length}\n- 不同的 task 值: ${tasks.filter(t => t !== '').join(', ')}\n- 不同的 is_correct 值: ${correctValues.join(', ')}\n\n请确保：\n1. CSV 中有 task、is_correct、rt 和 n 列\n2. task 列含有 'response' 值\n3. is_correct 列含有 TRUE 值`);
       }
 
       // 按选择数量分组计算平均反应时间
